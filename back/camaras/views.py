@@ -11,7 +11,7 @@ from django.shortcuts import redirect
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
 
-from . import config, ezviz, go2rtc, horarios, voz
+from . import config, detector, ezviz, go2rtc, horarios, voz
 
 log = logging.getLogger(__name__)
 
@@ -166,6 +166,11 @@ def ajustes(request, serie):
 @api("GET")
 def movimiento(request, serie):
     return ezviz.ultimo_aviso(serie)
+
+
+@api("GET")
+def personas(request):
+    return detector.presentes()
 
 
 @api("POST")

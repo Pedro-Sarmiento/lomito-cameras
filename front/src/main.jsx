@@ -472,7 +472,7 @@ const EN_GRANDE = 5 * 60_000
 const ARRANQUE = 40_000 // tarda unos 10 s en despertar
 const REINTENTO = 60_000 // si no ha dado imagen: a veces falla la nube de EZVIZ
 
-function useTurnos({ id, activa, grande, capturar }) {
+function useTurnos({ id, activa, grande, capturar, alDetectar }) {
   const [encendida, setEncendida] = useState(true)
   const [foto, setFoto] = useState(null)
   const [movimiento, setMovimiento] = useState(null)
@@ -529,6 +529,7 @@ function useTurnos({ id, activa, grande, capturar }) {
     setMovimiento(hora)
     if (!encendida) setFoto({ imagen: `/api/foto/${clave}`, hora }) // la que hizo al detectarlo
     despertar(MOVIMIENTO)
+    alDetectar(id)
   }
   useEffect(() => {
     if (!activa) return
@@ -549,7 +550,7 @@ function useTurnos({ id, activa, grande, capturar }) {
 
 const reloj = new Intl.DateTimeFormat('es', { hour: '2-digit', minute: '2-digit' })
 
-function Camara({ id, nombre, bateria, mueve, lista, grande, elegir }) {
+function Camara({ id, nombre, bateria, mueve, lista, grande, sola, elegir, alDetectar }) {
   const [ajustes, setAjustes] = useState(false)
   useEffect(() => { if (!grande) setAjustes(false) }, [grande])
   const seccion = useRef()
@@ -572,7 +573,8 @@ function Camara({ id, nombre, bateria, mueve, lista, grande, elegir }) {
   // La de batería se puede apagar, y así se queda aunque se recargue la página.
   const [apagada, setApagada] = useState(bateria && localStorage.getItem(`apagada-${id}`) === '1')
 
-  const turnos = useTurnos({ id, activa: bateria && lista && !apagada, grande, capturar })
+  // Si se ha puesto en grande sola, no gasta los 5 minutos de cuando se toca.
+  const turnos = useTurnos({ id, activa: bateria && lista && !apagada, grande: grande && !sola, capturar, alDetectar })
   const dormida = bateria && !turnos.encendida
   const { foto, movimiento } = turnos
 
@@ -790,19 +792,66 @@ function columnas(n) {
   return 4
 }
 
+// En pantalla ancha, pone en grande la cámara en la que hay alguien y la quita cuando se va.
+// Lo elegido a mano no se mueve hasta que pasan 5 minutos sin tocar nada.
+function useFoco() {
+  const [foco, setFoco] = useState({ id: null, sola: false })
+  const s = useRef({ tocado: 0, avisos: {}, presentes: [], cerradas: [] }).current
+
+  useEffect(() => {
+    const ancha = matchMedia('(min-width: 40rem)')
+    const tocar = () => {
+      s.tocado = Date.now()
+      setFoco((f) => (f.sola ? { ...f, sola: false } : f))
+    }
+    async function mirar() {
+      if (document.hidden || !ancha.matches) return
+      const r = await fetch('/api/personas').catch(() => null)
+      if (!r?.ok) return
+      const conAviso = Object.keys(s.avisos).filter((id) => Date.now() < s.avisos[id])
+      s.presentes = [...conAviso, ...(await r.json())]
+      s.cerradas = s.cerradas.filter((id) => s.presentes.includes(id))
+      if (document.querySelector('dialog, aside')) return // no a mitad de un ajuste
+      const id = s.presentes.find((p) => !s.cerradas.includes(p))
+      setFoco((f) => {
+        if (f.id && !f.sola && Date.now() - s.tocado < EN_GRANDE) return f
+        if (!id) return f.sola ? { id: null, sola: false } : f
+        return f.sola && f.id === id ? f : { id, sola: true }
+      })
+    }
+    let t
+    const vuelta = () => mirar().catch(() => {}).finally(() => { t = setTimeout(vuelta, 2000) })
+    vuelta()
+    addEventListener('pointerdown', tocar)
+    addEventListener('keydown', tocar)
+    return () => {
+      clearTimeout(t)
+      removeEventListener('pointerdown', tocar)
+      removeEventListener('keydown', tocar)
+    }
+  }, [])
+
+  return {
+    foco,
+    elegir(id) {
+      if (!id) s.cerradas = s.presentes // si se cierra a mano, no vuelve hasta que esa persona se vaya
+      setFoco({ id, sola: false })
+    },
+    alDetectar(id) { s.avisos[id] = Date.now() + MOVIMIENTO },
+  }
+}
+
 function App() {
   const [camaras, setCamaras] = useState(null)
   const [error, setError] = useState(false)
-  const [grande, setGrande] = useState(null)
+  const { foco, elegir, alDetectar } = useFoco()
   const [gestion, setGestion] = useState(false)
 
   async function recargar() {
     const r = await fetch('/api/camaras')
     if (r.status === 401) return location.assign('/login/')
     if (!r.ok) throw new Error(r.status)
-    const lista = await r.json()
-    setCamaras(lista)
-    setGrande((actual) => (lista.some((c) => c.id === actual) ? actual : null))
+    setCamaras(await r.json())
     setError(false)
   }
 
@@ -828,6 +877,7 @@ function App() {
   if (camaras === null) return error ? <p role="alert">Sin conexión</p> : <p role="status">Cargando…</p>
 
   const cols = columnas(camaras.length)
+  const grande = camaras.some((c) => c.id === foco.id) // puede que la hayan borrado
   const clase = grande ? 'mosaico foco' : `mosaico cols-${cols}`
 
   return (
@@ -841,7 +891,14 @@ function App() {
         <div className={clase} style={{ '--cols': cols }}>
           {camaras.map((c) => (
             // Si le cambian la conexión, se monta de nuevo para reconectar.
-            <Camara key={[c.id, c.tipo, c.ip, c.serie].join()} {...c} grande={c.id === grande} elegir={setGrande} />
+            <Camara
+              key={[c.id, c.tipo, c.ip, c.serie].join()}
+              {...c}
+              grande={c.id === foco.id}
+              sola={foco.sola}
+              elegir={elegir}
+              alDetectar={alDetectar}
+            />
           ))}
         </div>
       )}

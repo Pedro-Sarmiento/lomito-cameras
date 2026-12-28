@@ -9,7 +9,7 @@ from django.test import SimpleTestCase, TestCase
 
 from pyezvizapi.exceptions import EzvizApiError
 
-from camaras import config, horarios, voz
+from camaras import config, detector, horarios, voz
 from camaras.ezviz import _orden, centrar, mover, sin_contador
 
 
@@ -43,6 +43,7 @@ class Acceso(TestCase):
         self.assertEqual(self.pedir("/api/camaras"), 401)
         self.assertEqual(self.pedir("/api/ws?src=puerta", "/auth/video"), 401)
         self.assertEqual(self.client.get("/api/camaras").status_code, 401)
+        self.assertEqual(self.client.get("/api/personas").status_code, 401)
 
     def test_con_sesion_solo_nuestras_camaras(self, *_):
         self.entrar()
@@ -243,6 +244,24 @@ class Centrar(SimpleTestCase):
         ptz.ptz_control.side_effect = EzvizApiError("Could not control PTZ: response code=1310735")
         self.assertTrue(_orden("X", "UP", "START"))
         ptz.ptz_control.assert_called_once()
+
+
+class Detector(SimpleTestCase):
+    def test_quien_esta(self):
+        with patch.dict(detector._vistas, clear=True), patch.object(detector, "_pedido"):
+            detector.anotar("a", True, 100)
+            self.assertEqual(detector.presentes(100), [])  # una imagen suelta no basta
+            detector.anotar("a", True, 101)
+            detector.anotar("b", True, 104)
+            detector.anotar("b", True, 105)
+            detector.anotar("a", False, 106)
+            detector.anotar("a", True, 107)  # sigue siendo la misma visita
+            self.assertEqual(detector.presentes(108), ["b", "a"])  # primero la última en llegar
+            self.assertEqual(detector.presentes(121), ["a"])
+            self.assertEqual(detector.presentes(130), [])
+
+    def test_en_una_imagen_vacia_no_hay_nadie(self):
+        self.assertFalse(detector.cargar()(bytes([128]) * detector.BYTES))
 
 
 class Contador(SimpleTestCase):

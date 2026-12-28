@@ -18,6 +18,7 @@ urlpatterns = [
     path("api/posiciones/<str:id>", views.nueva_posicion),
     path("api/posiciones/<str:id>/<int:n>", views.posicion),
     path("api/movimiento/<str:id>", views.movimiento),
+    path("api/personas", views.personas),
     path("api/foto/<str:clave>", views.foto),
     path("api/hablar/<str:id>", views.hablar),
     path("api/mensajes", views.mensajes),
