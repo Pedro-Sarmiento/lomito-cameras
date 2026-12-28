@@ -1,0 +1,50 @@
+name: Desplegar versión
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-macbook-air
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, macbook-air]
+    env:
+      DOCKER_API_VERSION: "1.41"
+    steps:
+      - name: Descargar código de la versión
+        uses: actions/checkout@v4
+
+      - name: Sincronizar código preservando .env
+        run: |
+          if [ -z "${DEPLOY_DIR:-}" ]; then
+            echo "Falta definir DEPLOY_DIR en el entorno del runner." >&2
+            exit 1
+          fi
+          mkdir -p "$DEPLOY_DIR"
+          rsync -a --delete \
+            --exclude='.env' \
+            --exclude='.git' \
+            --exclude='.github' \
+            "$GITHUB_WORKSPACE/" "$DEPLOY_DIR/"
+
+      - name: Comprobar archivo .env
+        run: |
+          if [ ! -f "$DEPLOY_DIR/.env" ]; then
+            echo "Falta $DEPLOY_DIR/.env en el servidor." >&2
+            exit 1
+          fi
+
+      - name: Construir y levantar contenedores
+        run: |
+          cd "$DEPLOY_DIR"
+          docker compose -p lomito-cameras up -d --build --remove-orphans
+
+      - name: Ejecutar tests de verificación
+        run: |
+          cd "$DEPLOY_DIR"
+          docker compose -p lomito-cameras exec -T back python manage.py test

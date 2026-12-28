@@ -1,0 +1,117 @@
+:root { color-scheme: dark; font: 1rem system-ui; }
+body { margin: 0; background: #000; color: #fff; }
+main { min-height: 100dvh; display: grid; align-content: center; }
+main > p { text-align: center; }
+
+/* En el móvil, una debajo de otra. */
+.mosaico { display: grid; gap: 2px; width: 100%; margin: auto; }
+.grande { order: -2; }
+aside { order: -1; }
+
+/* En pantalla ancha, dos por fila; todo cabe sin desplazarse. */
+@media (min-width: 40rem) {
+  .mosaico { grid-template-columns: repeat(4, 1fr); max-width: calc((100dvh - 2px) * 16 / 9); }
+  section { grid-column: span 2; }
+  section:nth-child(odd):not(:has(~ section)) { grid-column: 2 / span 2; } /* la que queda sola, centrada */
+
+  /* Con una elegida: grande a la izquierda y el resto en columna a la derecha. */
+  .mosaico.foco {
+    grid-template: auto auto 1fr / 3fr 1fr;
+    max-width: calc(100dvh * 16 / 9 * 4 / 3);
+  }
+  .foco section, .foco section:nth-child(odd):not(:has(~ section)) { grid-column: 2; align-self: start; }
+  .foco section.grande, .foco section.grande:nth-child(odd):not(:has(~ section)) { grid-area: 1 / 1 / -1 / 2; }
+
+  /* El panel tapa esa columna, sin estirarla. */
+  .foco { position: relative; }
+  aside { position: absolute; grid-area: 1 / 2 / -1 / 3; inset: 0; z-index: 1; }
+  .panel { height: 100%; overflow-y: auto; }
+}
+
+section { position: relative; aspect-ratio: 16 / 9; background: #111; }
+video-camara { display: block; height: 100%; }
+
+h2 {
+  position: absolute; left: .75rem; top: .75rem; margin: 0;
+  font-size: 1rem; font-weight: 500; text-shadow: 0 0 4px #000, 0 0 2px #000;
+  pointer-events: none;
+}
+.aviso { position: absolute; inset: 0; display: grid; place-items: center; background: #0009; }
+/* Un parón corto de la WiFi no es un corte. */
+.aviso[role='status'] { animation: aparecer 0s 2s both; }
+@keyframes aparecer { from { visibility: hidden; } }
+
+button { padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+section > button { position: absolute; inset: 0; width: 100%; font-size: 1.5rem; }
+button:focus-visible { outline: 3px solid #fff; outline-offset: -3px; }
+.completa {
+  position: fixed; inset: auto .75rem .75rem auto; width: 2.75rem; height: 2.75rem; padding: .6rem;
+  border-radius: .5rem; background: #000a;
+}
+.flechas { position: absolute; inset: 0; pointer-events: none; } /* entre flechas se pulsa la cámara */
+.flechas button { position: absolute; }
+.iconos { position: absolute; top: .5rem; right: .5rem; display: flex; gap: 1rem; pointer-events: none; }
+.flechas button, .iconos button {
+  width: 2.25rem; height: 2.25rem; padding: .5rem;
+  border-radius: 50%; background: #0007; pointer-events: auto;
+}
+.flechas button:hover, .iconos button:hover, .completa:hover { background: #000; }
+.flechas button:active, .iconos button:active { scale: .9; }
+.flechas button, .sirena, .hablar { touch-action: none; -webkit-user-select: none; user-select: none; }
+.apuntar { cursor: crosshair; }
+.punto {
+  position: absolute; width: 2rem; height: 2rem; translate: -50% -50%; box-sizing: border-box;
+  border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 4px #000; pointer-events: none;
+}
+@media (pointer: coarse) { .flechas button, .iconos button { width: 2.75rem; height: 2.75rem; padding: .7rem; } }
+.flechas .tope { background: #a30c; }
+.UP, .DOWN { left: 50%; translate: -50%; }
+.LEFT, .RIGHT { top: 50%; translate: 0 -50%; }
+.UP { top: .5rem; }
+.DOWN { bottom: .5rem; }
+/* En el móvil los iconos llegan hasta el centro: la flecha, debajo. */
+@media (max-width: 40rem) { .iconos { gap: .25rem; } .UP { top: 3.5rem; } }
+.LEFT { left: .5rem; }
+.RIGHT { right: .5rem; }
+.iconos p { order: -1; margin: 0; padding: .25rem .5rem; border-radius: .25rem; background: #000b; }
+.sirena { position: relative; }
+.iconos .grabando { background: #d00; }
+.anillo { position: absolute; inset: 0; rotate: -90deg; }
+.anillo circle { stroke: #f33; stroke-width: 4; stroke-dasharray: 1; stroke-dashoffset: 1; }
+.cargando circle { animation: cargar 2s linear forwards; }
+@keyframes cargar { to { stroke-dashoffset: 0; } }
+.iconos .sonando, .iconos .sonando:hover { background: #d00; animation: latir 1s infinite alternate; }
+@keyframes latir { to { opacity: .6; } }
+.flechas p {
+  position: absolute; bottom: .5rem; left: .5rem; margin: 0;
+  padding: .25rem .5rem; border-radius: .25rem; background: #000b;
+}
+svg { display: block; fill: none; stroke: #fff; stroke-width: 2; }
+
+.panel { background: #111; padding: .75rem; box-sizing: border-box; font-size: .9rem; }
+.panel fieldset { display: grid; gap: .75rem; margin: 0; padding: 0; border: 0; min-width: 0; }
+.panel fieldset:disabled { opacity: .6; }
+.panel h3 { margin: .75rem 0 0; font-size: 1rem; font-weight: 500; }
+.panel p { margin: 0; }
+.panel ul { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.panel ul:empty { display: none; }
+.panel .fotos { grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); }
+.panel li { position: relative; display: flex; gap: .5rem; }
+.panel li > :first-child { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; }
+.panel img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: #222; margin-bottom: .25rem; }
+.panel label { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; min-height: 2rem; }
+.panel form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.panel input, .panel select { font: inherit; accent-color: #4a9; }
+.panel [type='checkbox'] { width: 1.5rem; height: 1.5rem; margin: 0; }
+.panel input[name='nombre'] { flex: 1 1 6rem; min-width: 0; padding: .4rem; }
+.panel form button, .cerrar, .panel ul:not(.fotos) button { padding: .5rem .75rem; border-radius: .35rem; background: #333; }
+.panel form button:hover, .cerrar:hover { background: #444; }
+.panel .cerrar { display: block; margin: 0 0 .5rem auto; }
+.panel .grabando { background: #d00; }
+.panel button { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.panel .borrar { min-width: 2rem; min-height: 2rem; }
+.panel .fotos .borrar { position: absolute; top: 0; right: 0; background: #000a; }
+dialog { padding: 0; border: 0; background: #000; max-width: 95vw; }
+dialog img { display: block; max-width: 95vw; max-height: 85vh; margin-bottom: .5rem; }
+dialog button { padding-bottom: .5rem; }
+dialog::backdrop { background: #000c; }

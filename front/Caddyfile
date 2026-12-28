@@ -1,0 +1,39 @@
+# Al encender, Caddy arranca antes que Django: que espere en vez de dar error.
+(espera) {
+	lb_try_duration 30s
+}
+
+:80 {
+	handle /login/ {
+		reverse_proxy back:8000 {
+			import espera
+		}
+	}
+
+	handle /api/ws {
+		forward_auth back:8000 {
+			uri /auth/video
+			import espera
+		}
+		reverse_proxy go2rtc:1984
+	}
+
+	# Todo lo demás exige haber entrado.
+	handle {
+		forward_auth back:8000 {
+			uri /auth
+			import espera
+		}
+		@django path /api/*
+		handle @django {
+			reverse_proxy back:8000
+		}
+		handle /video-rtc.js {
+			reverse_proxy go2rtc:1984
+		}
+		handle {
+			root * /srv
+			file_server
+		}
+	}
+}

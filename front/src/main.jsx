@@ -1,0 +1,558 @@
+import { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { VideoRTC } from '/video-rtc.js'
+import './style.css'
+
+// go2rtc solo guarda 5 s, y borrar a medias entre dos imágenes completas (hasta 4 s)
+// se lleva también lo que se está viendo. Se guardan 10 s más.
+if (window.SourceBuffer) {
+  const { remove } = SourceBuffer.prototype
+  SourceBuffer.prototype.remove = function (desde, hasta) {
+    if (hasta - 10 > desde) remove.call(this, desde, hasta - 10)
+  }
+}
+
+customElements.define('video-camara', class extends VideoRTC {
+  oninit() {
+    super.oninit()
+    this.mode = 'mse,mp4'
+    this.video.muted = true
+    this.video.controls = false
+    // La primera imagen puede llegar a medias: reintenta ya, sin los 15 s de espera.
+    // Solo si falla el vídeo; con la cámara caída o mal el código, se mantiene la espera.
+    this.video.addEventListener('error', () => { this.connectTS = 0 })
+    // go2rtc acelera o frena para ir 1 s por detrás; en grande, menos, para girar viendo.
+    const { get, set } = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'playbackRate')
+    Object.defineProperty(this.video, 'playbackRate', {
+      get,
+      set: (retraso) => set.call(this.video, Math.max(0.1, retraso + 1 - this.margen)),
+    })
+    // Si con ese retraso se para (mala WiFi), se le da más.
+    this.video.addEventListener('waiting', () => { this.margen = Math.min(1, this.margen + 0.2) })
+    // Nadie la vigila: si la imagen no avanza en 40 s, vuelve a conectar.
+    let antes
+    setInterval(() => {
+      if (this.video.currentTime === antes) this.ws?.close()
+      antes = this.video.currentTime
+    }, 40_000)
+  }
+})
+
+function Video({ id, margen }) {
+  const ref = useRef()
+  const [vivo, setVivo] = useState(false)
+
+  useEffect(() => { ref.current.margen = margen }, [margen])
+
+  useEffect(() => {
+    const { video } = ref.current
+    const estado = (e) => setVivo(e.type === 'playing')
+    const eventos = ['playing', 'waiting', 'emptied']
+    eventos.forEach((e) => video.addEventListener(e, estado))
+    ref.current.src = `/api/ws?src=${id}`
+    return () => eventos.forEach((e) => video.removeEventListener(e, estado))
+  }, [id])
+
+  return (
+    <>
+      <video-camara ref={ref} />
+      {!vivo && <span className="aviso" role="status">Conectando…</span>}
+    </>
+  )
+}
+
+// nombre, lado contrario, flecha y flecha contra el tope
+const FLECHAS = {
+  UP: ['arriba', 'DOWN', 'M6 15l6-6 6 6', 'M5 5h14M6 17l6-6 6 6'],
+  LEFT: ['izquierda', 'RIGHT', 'M15 6l-6 6 6 6', 'M5 5v14M17 6l-6 6 6 6'],
+  RIGHT: ['derecha', 'LEFT', 'M9 6l6 6-6 6', 'M19 5v14M7 6l6 6-6 6'],
+  DOWN: ['abajo', 'UP', 'M6 9l6 6 6-6', 'M5 19h14M6 7l6 6 6-6'],
+}
+
+// Responde { lado: ¿está en el tope? }, o null si ha fallado.
+const enviar = (ruta, body, method = 'POST') =>
+  fetch(ruta, {
+    method,
+    body,
+    headers: { 'X-CSRFToken': document.cookie.match(/csrftoken=([^;]+)/)?.[1] },
+  }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+
+// Pulsar un punto de la imagen lo lleva al centro. Las flechas giran mientras se
+// mantienen pulsadas; si el STOP no llega, para el servidor.
+function Mando({ id }) {
+  const [punto, setPunto] = useState(null)
+  const [fallo, setFallo] = useState(false)
+  const [topes, setTopes] = useState([])
+  const activa = useRef(null)
+  const cola = useRef(Promise.resolve())
+
+  function anotar(giros) {
+    setTopes((antes) => {
+      let ahora = antes
+      for (const [lado, tope] of Object.entries(giros)) {
+        ahora = ahora.filter((l) => l !== lado && l !== FLECHAS[lado][1])
+        if (tope) ahora = [...ahora, lado]
+      }
+      return ahora
+    })
+  }
+
+  async function apuntar(e) {
+    if (punto || !e.detail) return // con el teclado no hay punto: para eso están las flechas
+    const r = e.currentTarget.getBoundingClientRect()
+    const x = (e.clientX - r.left) / r.width
+    const y = (e.clientY - r.top) / r.height
+    setPunto({ left: `${x * 100}%`, top: `${y * 100}%` })
+    const giros = await enviar(`/api/centrar/${id}?x=${x.toFixed(3)}&y=${y.toFixed(3)}`)
+    setPunto(null)
+    setFallo(!giros)
+    if (giros) anotar(giros)
+  }
+
+  function mandar(hacia, accion) {
+    cola.current = cola.current
+      .then(() => enviar(`/api/mover/${id}/${hacia}/${accion}`))
+      .then((giros) => {
+        setFallo((antes) => !giros || (accion === 'STOP' && antes))
+        if (giros && (accion === 'START' || giros[hacia])) anotar(giros)
+      })
+  }
+  function empezar(hacia) {
+    if (activa.current) return
+    activa.current = hacia
+    mandar(hacia, 'START')
+  }
+  function parar() {
+    if (!activa.current) return
+    mandar(activa.current, 'STOP')
+    activa.current = null
+  }
+  const tecla = (e) => e.key === ' ' || e.key === 'Enter'
+
+  return (
+    <>
+      <button className="apuntar" tabIndex={-1} aria-label="Centrar en el punto pulsado" onClick={apuntar} />
+      {punto && <span className="punto" style={punto} />}
+      <div className="flechas" role="group" aria-label="Mover la cámara">
+        {Object.entries(FLECHAS).map(([hacia, [nombre, , flecha, contraTope]]) => {
+          const tope = topes.includes(hacia)
+          return (
+            <button
+              key={hacia}
+              className={tope ? `${hacia} tope` : hacia}
+              aria-label={`Mover: ${nombre}${tope ? ' (en el tope)' : ''}`}
+              onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); empezar(hacia) }}
+              onLostPointerCapture={parar}
+              onKeyDown={(e) => { if (tecla(e) && !e.repeat) empezar(hacia) }}
+              onKeyUp={parar}
+              onBlur={parar}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d={tope ? contraTope : flecha} /></svg>
+            </button>
+          )
+        })}
+        {fallo && <p role="alert">Sin respuesta de la cámara</p>}
+      </div>
+    </>
+  )
+}
+
+// Hay que mantenerla pulsada 2 s para que suene; para pararla basta un toque.
+function Sirena({ id, sonando, setSonando }) {
+  const [cargando, setCargando] = useState(false)
+  const [fallo, setFallo] = useState(false)
+
+  async function mandar(accion) {
+    const ok = await enviar(`/api/sirena/${id}/${accion}`)
+    setFallo(!ok)
+    if (ok) setSonando(accion === 'START')
+  }
+
+  useEffect(() => {
+    if (!cargando) return
+    const t = setTimeout(() => { setCargando(false); mandar('START') }, 2000)
+    return () => clearTimeout(t)
+  }, [cargando])
+
+  const pulsar = () => (sonando ? mandar('STOP') : setCargando(true))
+  const soltar = () => setCargando(false)
+  const tecla = (e) => e.key === ' ' || e.key === 'Enter'
+  const nombre = sonando ? 'Parar la sirena' : 'Sirena: mantén pulsado 2 segundos'
+
+  return (
+    <>
+      <button
+        className={`sirena ${sonando ? 'sonando' : cargando ? 'cargando' : ''}`}
+        aria-label={nombre}
+        title={nombre}
+        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); pulsar() }}
+        onLostPointerCapture={soltar}
+        onKeyDown={(e) => { if (tecla(e) && !e.repeat) pulsar() }}
+        onKeyUp={soltar}
+        onBlur={soltar}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 18v-5a6 6 0 0 1 12 0v5M4 21h16M12 2v2M3.5 5.5L5 7M20.5 5.5L19 7" />
+        </svg>
+        <svg className="anillo" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="16" pathLength="1" /></svg>
+      </button>
+      {fallo && <p role="alert">La sirena no responde</p>}
+    </>
+  )
+}
+
+// Graba mientras se mantiene pulsado y entrega el audio al soltar.
+function Grabar({ alGrabar, ocupado, nombre, className = '', children }) {
+  const [grabando, setGrabando] = useState(false)
+  const [fallo, setFallo] = useState(false)
+  const pulsado = useRef(false)
+  const grabadora = useRef(null)
+
+  async function pulsar() {
+    if (ocupado || grabadora.current || pulsado.current) return
+    pulsado.current = true
+    setFallo(false)
+    try {
+      const micro = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const g = new MediaRecorder(micro)
+      const trozos = []
+      g.ondataavailable = (e) => trozos.push(e.data)
+      g.onstop = () => {
+        micro.getTracks().forEach((pista) => pista.stop())
+        grabadora.current = null
+        setGrabando(false)
+        alGrabar(new Blob(trozos, { type: g.mimeType }))
+      }
+      // Se soltó mientras el navegador pedía permiso: no hay nada que mandar.
+      if (!pulsado.current) return micro.getTracks().forEach((pista) => pista.stop())
+      grabadora.current = g
+      g.start()
+      setGrabando(true)
+      setTimeout(() => g.state === 'recording' && g.stop(), 50_000) // más no cabe
+    } catch {
+      pulsado.current = false
+      setFallo(true)
+    }
+  }
+  function soltar() {
+    pulsado.current = false
+    if (grabadora.current?.state === 'recording') grabadora.current.stop()
+  }
+  const tecla = (e) => e.key === ' ' || e.key === 'Enter'
+
+  return (
+    <>
+      <button
+        type="button"
+        className={`${className} ${grabando ? 'grabando' : ocupado ? 'sonando' : ''}`}
+        aria-label={nombre}
+        title={nombre}
+        aria-busy={ocupado}
+        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); pulsar() }}
+        onLostPointerCapture={soltar}
+        onKeyDown={(e) => { if (tecla(e) && !e.repeat) pulsar() }}
+        onKeyUp={soltar}
+        onBlur={soltar}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        {children}
+      </button>
+      {fallo && <p role="alert">Sin micrófono</p>}
+    </>
+  )
+}
+// El navegador solo da el micrófono en localhost o con https.
+const hayMicro = Boolean(navigator.mediaDevices?.getUserMedia)
+
+function Hablar({ id }) {
+  const [ocupado, setOcupado] = useState(false)
+  const [fallo, setFallo] = useState(false)
+
+  async function mandar(audio) {
+    setOcupado(true)
+    setFallo(!(await enviar(`/api/hablar/${id}`, audio)))
+    setOcupado(false)
+  }
+
+  return (
+    <>
+      <Grabar alGrabar={mandar} ocupado={ocupado} className="hablar" nombre={ocupado ? 'Sonando' : 'Hablar: mantén pulsado'}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3" />
+        </svg>
+      </Grabar>
+      {fallo && <p role="alert">No se ha podido hablar</p>}
+    </>
+  )
+}
+
+const hora = new Intl.DateTimeFormat('es', { weekday: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+
+function Panel({ id, nombre, capturar, cerrar }) {
+  const [datos, setDatos] = useState(null)
+  const [aviso, setAviso] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  const [foto, setFoto] = useState(null)
+  const grabado = useRef(null)
+
+  async function cargar() {
+    const r = await fetch(`/api/ajustes/${id}`).catch(() => null)
+    if (r?.ok) setDatos(await r.json())
+    else setAviso('Sin respuesta de la cámara')
+  }
+  useEffect(() => { cargar() }, [])
+
+  async function hacer(ruta, body, method) {
+    setOcupado(true)
+    setAviso('')
+    const ok = await enviar(ruta, body, method)
+    if (!ok) setAviso('No se ha podido hacer')
+    await new Promise((listo) => setTimeout(listo, 1500)) // EZVIZ tarda hasta 1 s en reflejarlo
+    await cargar()
+    setOcupado(false)
+    return ok
+  }
+  function poner(que, valor) {
+    setDatos({ ...datos, [que]: valor })
+    hacer(`/api/ajustes/${id}/${que}/${Number(valor)}`)
+  }
+  const con = (nombre) => `?nombre=${encodeURIComponent(nombre)}`
+  const borrar = (que, ruta) => confirm(`¿Borrar «${que}»?`) && hacer(ruta, null, 'DELETE')
+
+  async function guardarVista(e) {
+    e.preventDefault()
+    const form = e.currentTarget
+    const imagen = await capturar()
+    if (!imagen) return setAviso('Espera a que se vea la imagen')
+    if (await hacer(`/api/posiciones/${id}${con(form.nombre.value)}`, imagen)) form.reset()
+  }
+  async function guardarMensaje(e) {
+    e.preventDefault()
+    const form = e.currentTarget
+    if (!grabado.current) return setAviso('Graba antes el mensaje')
+    if (await hacer(`/api/mensajes${con(form.nombre.value)}`, grabado.current)) {
+      grabado.current = null
+      form.reset()
+    }
+  }
+  function ponerHorario(e) {
+    e.preventDefault()
+    const { desde, hasta } = e.currentTarget
+    hacer(`/api/horario/${id}?desde=${desde.value}&hasta=${hasta.value}`)
+  }
+
+  const interruptor = (que, texto) => (
+    <label>
+      {texto}
+      <input type="checkbox" switch="" role="switch" checked={datos[que]} onChange={(e) => poner(que, e.target.checked)} />
+    </label>
+  )
+
+  return (
+    <aside aria-label={`Ajustes: ${nombre}`}>
+      <div className="panel">
+        <button className="cerrar" onClick={cerrar}>Cerrar</button>
+        {aviso && <p role="alert">{aviso}</p>}
+        {!datos ? !aviso && <p role="status">Cargando…</p> : (
+          <fieldset disabled={ocupado}>
+            {interruptor('foco', 'Foco')}
+            {interruptor('seguir', 'Seguir lo que se mueve')}
+            <label>
+              Visión nocturna
+              <select value={datos.vision} onChange={(e) => poner('vision', e.target.value)}>
+                <option value="0">Blanco y negro</option>
+                <option value="1">Color</option>
+                <option value="2">Inteligente</option>
+              </select>
+            </label>
+            {interruptor('detecta', 'Detectar movimiento')}
+            <form onSubmit={ponerHorario} key={datos.horario?.join()}>
+              <label>De <input type="time" name="desde" required defaultValue={datos.horario?.[0] ?? '22:00'} /></label>
+              <label>a <input type="time" name="hasta" required defaultValue={datos.horario?.[1] ?? '07:00'} /></label>
+              <button>{datos.horario ? 'Cambiar' : 'Poner horario'}</button>
+              {datos.horario && <button type="button" onClick={() => hacer(`/api/horario/${id}`, null, 'DELETE')}>Quitar</button>}
+            </form>
+
+            <h3>Posiciones</h3>
+            <ul className="fotos">
+              {datos.posiciones.map((p) => (
+                <li key={p.n}>
+                  <button onClick={() => hacer(`/api/posiciones/${id}/${p.n}`)}>
+                    {p.foto && <img src={`/api/foto/${p.foto}`} alt="" loading="lazy" />}
+                    {p.nombre}
+                  </button>
+                  <button className="borrar" aria-label={`Borrar ${p.nombre}`} onClick={() => borrar(p.nombre, `/api/posiciones/${id}/${p.n}`)}>×</button>
+                </li>
+              ))}
+            </ul>
+            <form onSubmit={guardarVista}>
+              <input name="nombre" required maxLength="20" placeholder="Nombre" aria-label="Nombre de la posición" />
+              <button>Guardar esta vista</button>
+            </form>
+
+            <h3>Mensajes de voz</h3>
+            <ul>
+              {datos.mensajes.map((m) => (
+                <li key={m}>
+                  <button onClick={() => hacer(`/api/hablar/${id}${con(m)}`)}>▶ {m}</button>
+                  <button className="borrar" aria-label={`Borrar ${m}`} onClick={() => borrar(m, `/api/mensajes${con(m)}`)}>×</button>
+                </li>
+              ))}
+            </ul>
+            {hayMicro ? (
+              <form onSubmit={guardarMensaje}>
+                <Grabar nombre="Grabar: mantén pulsado" alGrabar={(audio) => { grabado.current = audio; setAviso('Grabado. Ponle nombre y guárdalo.') }}>● Grabar</Grabar>
+                <input name="nombre" required maxLength="20" placeholder="Nombre" aria-label="Nombre del mensaje" />
+                <button>Guardar</button>
+              </form>
+            ) : <p>Para grabar o hablar, abre la página en el propio Mac o por https.</p>}
+
+            <h3>Movimiento</h3>
+            {!datos.avisos.length && <p>Sin avisos</p>}
+            <ul className="fotos">
+              {datos.avisos.map((a) => (
+                <li key={a.foto}>
+                  <button onClick={() => setFoto(a)}>
+                    <img src={`/api/foto/${a.foto}`} alt="" loading="lazy" />
+                    <time dateTime={new Date(a.hora).toISOString()}>{hora.format(a.hora)}</time>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </fieldset>
+        )}
+      </div>
+      {foto && (
+        <dialog ref={(d) => { if (d && !d.open) d.showModal() }} onClose={() => setFoto(null)} aria-label="Aviso de movimiento">
+          <button onClick={(e) => e.currentTarget.closest('dialog').close()}>
+            <img src={`/api/foto/${foto.foto}`} alt={`Movimiento, ${hora.format(foto.hora)}`} />
+            Cerrar
+          </button>
+        </dialog>
+      )}
+    </aside>
+  )
+}
+
+function Camara({ id, nombre, bateria, mueve, lista, grande, elegir }) {
+  const [ajustes, setAjustes] = useState(false)
+  useEffect(() => { if (!grande) setAjustes(false) }, [grande])
+  const seccion = useRef()
+
+  // La vista, en pequeño, para la foto de la posición guardada.
+  function capturar() {
+    const video = seccion.current.querySelector('video')
+    if (!video?.videoWidth) return null
+    const lienzo = document.createElement('canvas')
+    lienzo.width = 640
+    lienzo.height = 360
+    lienzo.getContext('2d').drawImage(video, 0, 0, 640, 360)
+    return new Promise((listo) => lienzo.toBlob(listo, 'image/jpeg'))
+  }
+
+  // La de batería se puede apagar, y así se queda aunque se recargue la página.
+  const [apagada, setApagada] = useState(bateria && localStorage.getItem(`apagada-${id}`) === '1')
+
+  // La cámara la corta sola a los 60 s.
+  const [sonando, setSonando] = useState(false)
+  useEffect(() => {
+    if (!sonando) return
+    const t = setTimeout(() => setSonando(false), 60_000)
+    return () => clearTimeout(t)
+  }, [sonando])
+
+  function apagar(si) {
+    localStorage.setItem(`apagada-${id}`, si ? '1' : '0')
+    setApagada(si)
+    if (si && grande) elegir(null)
+  }
+
+  return (
+    <>
+    <section ref={seccion} aria-label={nombre} className={grande ? 'grande' : undefined}>
+      {!lista ? (
+        <span className="aviso">Sin configurar</span>
+      ) : apagada ? (
+        <button aria-label={`Encender: ${nombre}`} onClick={() => apagar(false)}>Encender</button>
+      ) : (
+        <>
+          <Video id={id} margen={grande ? 0.35 : 1} />
+          {!grande && <button aria-label={`Poner en grande: ${nombre}`} onClick={() => elegir(id)} />}
+          {grande && mueve && <Mando id={id} />}
+          <div className="iconos">
+            {grande && mueve && hayMicro && <Hablar id={id} />}
+            {mueve && (grande || sonando) && <Sirena id={id} sonando={sonando} setSonando={setSonando} />}
+            {bateria && (
+              <button aria-label={`Apagar: ${nombre}`} title="Apagar" onClick={() => apagar(true)}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M6.3 6.8a8 8 0 1 0 11.4 0" /></svg>
+              </button>
+            )}
+            {grande && mueve && (
+              <button aria-label="Ajustes" title="Ajustes" aria-expanded={ajustes} onClick={() => setAjustes(!ajustes)}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9M16 4v6M8 14v6" /></svg>
+              </button>
+            )}
+            {grande && (
+              <button aria-label="Volver a ver todas" title="Volver" onClick={() => elegir(null)}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+              </button>
+            )}
+          </div>
+        </>
+      )}
+      <h2>{nombre}</h2>
+    </section>
+    {grande && ajustes && <Panel id={id} nombre={nombre} capturar={capturar} cerrar={() => setAjustes(false)} />}
+    </>
+  )
+}
+
+function pantallaCompleta() {
+  if (document.fullscreenElement) document.exitFullscreen()
+  else document.documentElement.requestFullscreen()
+}
+
+function App() {
+  const [camaras, setCamaras] = useState([])
+  const [error, setError] = useState(false)
+  const [grande, setGrande] = useState(null)
+
+  useEffect(() => {
+    let t
+    async function cargar() {
+      try {
+        const r = await fetch('/api/camaras')
+        if (r.status === 401) return location.assign('/login/')
+        if (!r.ok) throw new Error(r.status)
+        setCamaras(await r.json())
+        setError(false)
+      } catch {
+        setError(true)
+        t = setTimeout(cargar, 5000)
+      }
+    }
+    cargar()
+    return () => clearTimeout(t)
+  }, [])
+
+  if (error) return <p role="alert">Sin conexión</p>
+  return (
+    <div className={grande ? 'mosaico foco' : 'mosaico'}>
+      {camaras.map((c) => (
+        <Camara key={c.id} {...c} grande={c.id === grande} elegir={setGrande} />
+      ))}
+      {/* El iPhone no lo permite: allí no sale. */}
+      {document.fullscreenEnabled && (
+        <button className="completa" aria-label="Pantalla completa" onClick={pantallaCompleta}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />
+          </svg>
+        </button>
+      )}
+    </div>
+  )
+}
+
+createRoot(document.getElementById('root')).render(<App />)

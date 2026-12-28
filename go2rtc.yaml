@@ -1,0 +1,14 @@
+# Los nombres de streams deben coincidir con CAMARAS en back/camaras/config.py.
+streams:
+  # Solo vídeo: con el sonido abierto, estas cámaras no dejan hablar por ellas.
+  puerta: rtsp://admin:${PUERTA_CODE}@${PUERTA_IP}:554/ch1/main#media=video
+  camara2: rtsp://admin:${CAMARA2_CODE}@${CAMARA2_IP}:554/ch1/main#media=video
+  # Manda H.265, que muchos navegadores no reproducen (Brave sin GPU, Mac antiguos).
+  terreno: ffmpeg:http://back:8000/interno/terreno.ts#video=h264#width=1920
+
+api:
+  allow_paths: ["/", "/api/ws"]
+rtsp:
+  listen: "127.0.0.1:8554" # solo para su propio ffmpeg
+webrtc:
+  listen: ""

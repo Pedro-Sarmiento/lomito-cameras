@@ -1,0 +1,36 @@
+services:
+  front:
+    build: ./front
+    restart: unless-stopped
+    ports: ["8080:80"]
+    depends_on: [back, go2rtc]
+
+  back:
+    build: ./back
+    restart: unless-stopped
+    environment:
+      APP_USER: ${APP_USER:?falta en .env}
+      APP_PASSWORD: ${APP_PASSWORD:?falta en .env}
+      PUERTA_IP: ${PUERTA_IP:-}
+      PUERTA_CODE: ${PUERTA_CODE:-}
+      PUERTA_SERIE: ${PUERTA_SERIE:-}
+      CAMARA2_IP: ${CAMARA2_IP:-}
+      CAMARA2_CODE: ${CAMARA2_CODE:-}
+      CAMARA2_SERIE: ${CAMARA2_SERIE:-}
+      TERRENO_CODE: ${TERRENO_CODE:-}
+      TERRENO_SERIE: ${TERRENO_SERIE:-}
+    volumes: ["datos:/datos"]
+
+  # Sin puertos publicados: su API no tiene contraseña y enseña los códigos.
+  go2rtc:
+    image: alexxit/go2rtc:1.9.14
+    restart: unless-stopped
+    environment:
+      PUERTA_IP: ${PUERTA_IP:-}
+      PUERTA_CODE: ${PUERTA_CODE:-}
+      CAMARA2_IP: ${CAMARA2_IP:-}
+      CAMARA2_CODE: ${CAMARA2_CODE:-}
+    volumes: ["./go2rtc.yaml:/config/go2rtc.yaml:ro"]
+
+volumes:
+  datos:
