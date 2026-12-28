@@ -49,6 +49,8 @@ Pide la contraseña del Mac. Enchufado no se duerme, entra solo en tu usuario al
 - El inicio automático guarda la contraseña del Mac en `/etc/kcpassword`, apenas disimulada: quien tenga el Mac entra en tu usuario.
 - Sustituye los encendidos y apagados programados del Mac por un encendido diario a las 7:00, por si un apagón largo agota la batería.
 
+Con un Docker Desktop antiguo (4.6), las conexiones que pasan 5 minutos quietas se quedan bloqueadas y la cámara de batería no conecta. Con Docker cerrado, pon `"vpnKitMaxPortIdleTime": 31536000` en `~/Library/Group Containers/group.com.docker/settings.json`.
+
 Para deshacerlo: `launchctl unload ~/Library/LaunchAgents/lomito.pantalla.plist`, borra ese archivo, desactiva el inicio automático en Preferencias > Usuarios, y `sudo pmset restoredefaults`.
 
 ## Tests

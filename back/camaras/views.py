@@ -253,7 +253,7 @@ def stream_nube(request, id):
         try:
             with ezviz.abrir_nube(camara["serie"], camara.get("code") or None) as video:
                 trozo = video.read()
-                # EZVIZ deja de mandar a los 5 min más o menos, sin cerrar: este hilo esperaría
+                # El vídeo puede pararse sin que se cierre la conexión: este hilo esperaría
                 # siempre, y solo hay 8. Así read() falla y se cierra. La librería no lo ofrece,
                 # es suyo por dentro: comprobarlo al subirla de versión.
                 if trozo:
