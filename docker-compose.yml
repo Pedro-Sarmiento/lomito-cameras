@@ -25,11 +25,6 @@ services:
   go2rtc:
     image: alexxit/go2rtc:1.9.14
     restart: unless-stopped
-    environment:
-      PUERTA_IP: ${PUERTA_IP:-}
-      PUERTA_CODE: ${PUERTA_CODE:-}
-      CAMARA2_IP: ${CAMARA2_IP:-}
-      CAMARA2_CODE: ${CAMARA2_CODE:-}
     volumes: ["./go2rtc.yaml:/config/go2rtc.yaml:ro"]
 
 volumes:

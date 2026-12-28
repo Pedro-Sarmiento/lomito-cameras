@@ -20,8 +20,11 @@ from pyezvizapi.exceptions import EzvizApiError, PyEzvizError
 from pyezvizapi.streaming.capture import AutoClipSource
 from pyezvizapi.streaming.live import AutoMediaStream, LiveMpegtsStream
 
-def serie_terreno():
-    return os.environ.get("TERRENO_SERIE", "")
+def _camara_nube(serie):
+    from . import config
+
+    cam = config.por_serie(serie)
+    return cam if cam and cam.get("tipo") == "nube" else None
 SESION = settings.DATOS / "ezviz.json"
 _candado = threading.Lock()
 _ptz = None
@@ -108,7 +111,8 @@ def _foto(url, serie):
 def foto(clave):
     """Lanza KeyError si no la hemos dado nosotros. Va aparte de los mandos: puede tardar."""
     url, serie = _fotos[clave]
-    cifrado = os.environ.get("TERRENO_CODE") if serie and serie == serie_terreno() else None
+    cam = _camara_nube(serie)
+    cifrado = (cam.get("code") or None) if cam else None
     return cliente().download_alarm_image(url, serie, encryption_key=cifrado)
 
 
@@ -193,7 +197,7 @@ def centrar(serie, x, y):
     a un punto ni girar en diagonal: se calcula el tiempo de cada eje, uno tras otro.
     Devuelve hacia dónde ha girado y si ahí está el tope."""
     topes = {}
-    giro = GIRO_CB8C if serie and serie == serie_terreno() else GIRO_H8C
+    giro = GIRO_CB8C if _camara_nube(serie) else GIRO_H8C
     ejes = zip((x, y), (("LEFT", "RIGHT"), ("UP", "DOWN")), giro)
     for valor, (menos, mas), (velocidad, extra) in ejes:
         falta = abs(valor - 0.5)
@@ -221,14 +225,14 @@ class Fuente(AutoMediaStream):
             yield replace(p, body=sin_contador(p.body))
 
 
-def abrir_terreno():
+def abrir_nube(serie, code=None):
     with _candado:
         c = sesion_nueva()
     espera = 30  # tarda en despertar
     return LiveMpegtsStream(
-        Fuente(c, serie_terreno(), AutoClipSource(mode="cloud", timeout=espera)),
+        Fuente(c, serie, AutoClipSource(mode="cloud", timeout=espera)),
         "/app/ffmpeg-mudo",
         startup_timeout=espera,
         close_timeout=15,
-        media_key=os.environ.get("TERRENO_CODE") or None,
+        media_key=code or None,
     )

@@ -8,6 +8,7 @@ urlpatterns = [
     path("auth", views.auth),
     path("auth/video", views.auth_video),
     path("api/camaras", views.camaras),
+    path("api/camaras/<str:id>", views.camara_detalle),
     path("api/mover/<str:id>/<str:hacia>/<str:accion>", views.mover),
     path("api/centrar/<str:id>", views.centrar),
     path("api/sirena/<str:id>/<str:accion>", views.sirena),
@@ -19,5 +20,5 @@ urlpatterns = [
     path("api/foto/<str:clave>", views.foto),
     path("api/hablar/<str:id>", views.hablar),
     path("api/mensajes", views.mensajes),
-    path("interno/terreno.ts", views.terreno),
+    path("interno/stream/<str:id>.ts", views.stream_nube),
 ]

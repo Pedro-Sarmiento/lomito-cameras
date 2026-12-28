@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 from functools import wraps
@@ -10,8 +11,7 @@ from django.shortcuts import redirect
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
 
-from . import ezviz, horarios, voz
-from .config import CAMARAS, disponibles, serie as serie_de
+from . import config, ezviz, go2rtc, horarios, voz
 
 log = logging.getLogger(__name__)
 
@@ -29,8 +29,12 @@ def auth_video(request):
     if not request.user.is_authenticated:
         return HttpResponse(status=401)
     consulta = urlsplit(request.headers.get("X-Forwarded-Uri", "")).query
-    permitida = consulta in {f"src={id}" for id in disponibles()}
-    return HttpResponse(status=204 if permitida else 403)
+    permitidas = {f"src={c['id']}": c for c in config.listar() if config.lista_para_ver(c)}
+    camara = permitidas.get(consulta)
+    if not camara:
+        return HttpResponse(status=403)
+    go2rtc.asegurar(camara)
+    return HttpResponse(status=204)
 
 
 def api(*metodos):
@@ -43,9 +47,10 @@ def api(*metodos):
             if not request.user.is_authenticated:
                 return HttpResponse(status=401)
             if id is not None:
-                if id not in CAMARAS:
+                camara = config.obtener(id)
+                if not camara or not camara.get("serie"):
                     raise Http404
-                datos["serie"] = serie_de(id)
+                datos["serie"] = camara["serie"]
             try:
                 respuesta = vista(request, **datos)
             except (Http404, BadRequest):
@@ -69,20 +74,62 @@ def _nombre(request):
     return nombre
 
 
+def _publica(c):
+    """Campos seguros para el navegador (nunca devuelve el código de verificación)."""
+    return {
+        "id": c["id"],
+        "nombre": c["nombre"],
+        "tipo": c.get("tipo", "rtsp"),
+        "ip": c.get("ip", ""),
+        "serie": c.get("serie", ""),
+        "tiene_code": bool(c.get("code")),
+        "bateria": c.get("tipo") == "nube",
+        "mueve": bool(c.get("serie")) and ezviz.hay_sesion(),
+        "lista": config.lista_para_ver(c),
+    }
+
+
+def _json_body(request):
+    try:
+        return json.loads(request.body or b"{}")
+    except ValueError:
+        raise BadRequest("JSON no válido")
+
+
 @ensure_csrf_cookie
-@api("GET")
+@api("GET", "POST")
 def camaras(request):
-    listas = disponibles()
-    return [
-        {
-            "id": id,
-            "nombre": c["nombre"],
-            "bateria": c.get("nube", False),
-            "mueve": ezviz.hay_sesion(),
-            "lista": id in listas,
-        }
-        for id, c in CAMARAS.items()
-    ]
+    if request.method == "POST":
+        try:
+            camara = config.crear(_json_body(request))
+        except ValueError as e:
+            return JsonResponse({"error": str(e)}, status=400)
+        go2rtc.registrar(camara)
+        return JsonResponse(_publica(camara), status=201)
+    return [_publica(c) for c in config.listar()]
+
+
+@require_http_methods(["PUT", "DELETE"])
+def camara_detalle(request, id):
+    if not request.user.is_authenticated:
+        return HttpResponse(status=401)
+    if request.method == "DELETE":
+        try:
+            borrada = config.eliminar(id)
+        except KeyError:
+            raise Http404
+        go2rtc.borrar(id)
+        if borrada.get("serie"):
+            horarios.guardar(borrada["serie"], None)
+        return JsonResponse({})
+    try:
+        camara = config.actualizar(id, _json_body(request))
+    except KeyError:
+        raise Http404
+    except ValueError as e:
+        return JsonResponse({"error": str(e)}, status=400)
+    go2rtc.registrar(camara)
+    return JsonResponse(_publica(camara))
 
 
 @api("POST")
@@ -191,15 +238,18 @@ def mensajes(request):
         raise Http404
 
 
-def terreno(request):
+def stream_nube(request, id):
     """Solo lo lee go2rtc, y solo mientras alguien mira. Caddy no publica esta ruta."""
+    camara = config.obtener(id)
+    if not camara or camara.get("tipo") != "nube" or not camara.get("serie"):
+        raise Http404
 
     def trozos():
         try:
-            with ezviz.abrir_terreno() as video:
+            with ezviz.abrir_nube(camara["serie"], camara.get("code") or None) as video:
                 while trozo := video.read():
                     yield trozo
         except Exception:
-            log.exception("La cámara del terreno no dio vídeo")
+            log.exception("La cámara %s no dio vídeo", id)
 
     return StreamingHttpResponse(trozos(), content_type="video/mp2t")

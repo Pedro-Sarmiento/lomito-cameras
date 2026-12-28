@@ -69,13 +69,30 @@ const FLECHAS = {
   DOWN: ['abajo', 'UP', 'M6 9l6 6 6-6', 'M5 19h14M6 7l6 6 6-6'],
 }
 
-// Responde { lado: ¿está en el tope? }, o null si ha fallado.
-const enviar = (ruta, body, method = 'POST') =>
+// Responde el JSON, o null si ha fallado.
+const enviar = (ruta, body, method = 'POST', headers = {}) =>
   fetch(ruta, {
     method,
     body,
-    headers: { 'X-CSRFToken': document.cookie.match(/csrftoken=([^;]+)/)?.[1] },
+    headers: { 'X-CSRFToken': document.cookie.match(/csrftoken=([^;]+)/)?.[1], ...headers },
   }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+
+async function enviarJson(ruta, datos, method = 'POST') {
+  try {
+    const r = await fetch(ruta, {
+      method,
+      body: datos ? JSON.stringify(datos) : undefined,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': document.cookie.match(/csrftoken=([^;]+)/)?.[1],
+      },
+    })
+    const cuerpo = await r.json().catch(() => ({}))
+    return { ok: r.ok, datos: cuerpo }
+  } catch {
+    return { ok: false, datos: { error: 'Sin conexión con el servidor' } }
+  }
+}
 
 // Pulsar un punto de la imagen lo lleva al centro. Las flechas giran mientras se
 // mantienen pulsadas; si el STOP no llega, para el servidor.
@@ -509,25 +526,163 @@ function Camara({ id, nombre, bateria, mueve, lista, grande, elegir }) {
   )
 }
 
+const VACIA = { nombre: '', tipo: 'rtsp', ip: '', code: '', serie: '' }
+
+function GestionCamaras({ camaras, recargar, cerrar }) {
+  const [editando, setEditando] = useState(null)
+  const [form, setForm] = useState(VACIA)
+  const [aviso, setAviso] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+
+  function empezarEditar(c) {
+    setEditando(c.id)
+    setForm({ nombre: c.nombre, tipo: c.tipo || 'rtsp', ip: c.ip || '', code: '', serie: c.serie || '' })
+    setAviso('')
+  }
+
+  function cancelar() {
+    setEditando(null)
+    setForm(VACIA)
+    setAviso('')
+  }
+
+  async function guardar(e) {
+    e.preventDefault()
+    setOcupado(true)
+    setAviso('')
+    const ruta = editando ? `/api/camaras/${editando}` : '/api/camaras'
+    const metodo = editando ? 'PUT' : 'POST'
+    const { ok, datos } = await enviarJson(ruta, form, metodo)
+    setOcupado(false)
+    if (!ok) return setAviso(datos.error || 'No se pudo guardar la cámara')
+    cancelar()
+    await recargar()
+  }
+
+  async function borrar(c) {
+    if (!confirm(`¿Borrar la cámara «${c.nombre}»?`)) return
+    setOcupado(true)
+    setAviso('')
+    const { ok } = await enviarJson(`/api/camaras/${c.id}`, null, 'DELETE')
+    setOcupado(false)
+    if (!ok) return setAviso('No se pudo borrar la cámara')
+    if (editando === c.id) cancelar()
+    await recargar()
+  }
+
+  const cambiar = (campo) => (e) => setForm({ ...form, [campo]: e.target.value })
+
+  return (
+    <dialog
+      className="gestion"
+      ref={(d) => { if (d && !d.open) d.showModal() }}
+      onClose={cerrar}
+      aria-label="Gestionar cámaras"
+    >
+      <div className="panel">
+        <div className="cabecera-panel">
+          <h3>Cámaras ({camaras.length})</h3>
+          <button className="cerrar" onClick={cerrar}>Cerrar</button>
+        </div>
+        {aviso && <p role="alert">{aviso}</p>}
+        <fieldset disabled={ocupado}>
+          {camaras.length > 0 && (
+            <ul className="lista-camaras">
+              {camaras.map((c) => (
+                <li key={c.id}>
+                  <button type="button" onClick={() => empezarEditar(c)}>
+                    <strong>{c.nombre}</strong>
+                    <small>{c.tipo === 'nube' ? `Nube EZVIZ · ${c.serie}` : `RTSP · ${c.ip || 'sin IP'}`}</small>
+                  </button>
+                  <button type="button" className="borrar" aria-label={`Borrar ${c.nombre}`} onClick={() => borrar(c)}>×</button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <h3>{editando ? 'Editar cámara' : 'Añadir cámara'}</h3>
+          <form className="form-camara" onSubmit={guardar}>
+            <label>
+              Nombre
+              <input required maxLength="40" placeholder="Ej. Jardín" value={form.nombre} onChange={cambiar('nombre')} />
+            </label>
+            <label>
+              Conexión
+              <select value={form.tipo} onChange={cambiar('tipo')}>
+                <option value="rtsp">Red local (RTSP)</option>
+                <option value="nube">Batería / Nube EZVIZ</option>
+              </select>
+            </label>
+            {form.tipo === 'rtsp' && (
+              <label>
+                IP local
+                <input required placeholder="192.168.0.50" value={form.ip} onChange={cambiar('ip')} />
+              </label>
+            )}
+            <label>
+              Código de verificación
+              <input
+                type="password"
+                autoComplete="off"
+                required={form.tipo === 'rtsp' && !editando}
+                placeholder={editando ? 'Dejar vacío para mantener' : form.tipo === 'nube' ? 'Solo si usa cifrado' : 'Código de la pegatina'}
+                value={form.code}
+                onChange={cambiar('code')}
+              />
+            </label>
+            <label>
+              Número de serie EZVIZ
+              <input
+                required={form.tipo === 'nube'}
+                placeholder={form.tipo === 'nube' ? 'Obligatorio (pegatina)' : 'Opcional (para girar/sirena/ajustes)'}
+                value={form.serie}
+                onChange={cambiar('serie')}
+              />
+            </label>
+            <div className="botones-form">
+              <button type="submit">{editando ? 'Guardar cambios' : 'Añadir cámara'}</button>
+              {editando && <button type="button" onClick={cancelar}>Cancelar</button>}
+            </div>
+          </form>
+        </fieldset>
+      </div>
+    </dialog>
+  )
+}
+
 function pantallaCompleta() {
   if (document.fullscreenElement) document.exitFullscreen()
   else document.documentElement.requestFullscreen()
 }
 
+function columnas(n) {
+  if (n <= 1) return 1
+  if (n <= 4) return 2
+  if (n <= 9) return 3
+  return 4
+}
+
 function App() {
-  const [camaras, setCamaras] = useState([])
+  const [camaras, setCamaras] = useState(null)
   const [error, setError] = useState(false)
   const [grande, setGrande] = useState(null)
+  const [gestion, setGestion] = useState(false)
+
+  async function recargar() {
+    const r = await fetch('/api/camaras')
+    if (r.status === 401) return location.assign('/login/')
+    if (!r.ok) throw new Error(r.status)
+    const lista = await r.json()
+    setCamaras(lista)
+    setGrande((actual) => (lista.some((c) => c.id === actual) ? actual : null))
+    setError(false)
+  }
 
   useEffect(() => {
     let t
     async function cargar() {
       try {
-        const r = await fetch('/api/camaras')
-        if (r.status === 401) return location.assign('/login/')
-        if (!r.ok) throw new Error(r.status)
-        setCamaras(await r.json())
-        setError(false)
+        await recargar()
       } catch {
         setError(true)
         t = setTimeout(cargar, 5000)
@@ -538,20 +693,42 @@ function App() {
   }, [])
 
   if (error) return <p role="alert">Sin conexión</p>
+  if (camaras === null) return <p role="status">Cargando…</p>
+
+  const cols = columnas(camaras.length)
+  const clase = grande ? 'mosaico foco' : `mosaico cols-${cols}`
+
   return (
-    <div className={grande ? 'mosaico foco' : 'mosaico'}>
-      {camaras.map((c) => (
-        <Camara key={c.id} {...c} grande={c.id === grande} elegir={setGrande} />
-      ))}
-      {/* El iPhone no lo permite: allí no sale. */}
-      {document.fullscreenEnabled && (
-        <button className="completa" aria-label="Pantalla completa" onClick={pantallaCompleta}>
+    <>
+      {camaras.length === 0 ? (
+        <div className="vacio">
+          <p>No hay ninguna cámara configurada todavía.</p>
+          <button onClick={() => setGestion(true)}>Añadir primera cámara</button>
+        </div>
+      ) : (
+        <div className={clase} style={{ '--cols': cols }}>
+          {camaras.map((c) => (
+            <Camara key={c.id} {...c} grande={c.id === grande} elegir={setGrande} />
+          ))}
+        </div>
+      )}
+      <div className="acciones">
+        <button aria-label="Gestionar cámaras" title="Gestionar cámaras" onClick={() => setGestion(true)}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />
+            <path d="M12 5v14M5 12h14" />
           </svg>
         </button>
-      )}
-    </div>
+        {/* El iPhone no lo permite: allí no sale. */}
+        {document.fullscreenEnabled && (
+          <button aria-label="Pantalla completa" title="Pantalla completa" onClick={pantallaCompleta}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />
+            </svg>
+          </button>
+        )}
+      </div>
+      {gestion && <GestionCamaras camaras={camaras} recargar={recargar} cerrar={() => setGestion(false)} />}
+    </>
   )
 }
 

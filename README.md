@@ -6,9 +6,9 @@ Las cámaras EZVIZ de casa en una página propia. React + Django + go2rtc, en Do
 
 ## Ponerlo en marcha
 
-1. `cp .env.example .env` y rellénalo: contraseña de la página, IPs locales, números de serie y códigos de las cámaras.
+1. `cp .env.example .env` y rellénalo con el usuario y la contraseña de la página.
 2. `docker compose up -d --build`
-3. Abre `http://localhost:8080`, o `http://IP-DEL-MAC:8080` desde otro aparato de casa.
+3. Abre `http://localhost:8080`, inicia sesión y pulsa **+** (abajo a la derecha) para añadir todas las cámaras que quieras (locales por RTSP o de batería por nube EZVIZ).
 
 Para ver la cámara de batería (Terreno) y girar cualquiera, inicia sesión en EZVIZ una vez:
 
@@ -18,18 +18,16 @@ Guarda la sesión, no la contraseña. Si algún día deja de verse, repite el co
 
 ## Cómo funciona
 
-- **Puerta y Entrada Garaje (H8c):** directo por la red local (RTSP).
-- **Terreno (CB8c):** por la nube de EZVIZ. Encendida hasta que la apagas con su botón; encendida gasta batería.
+- **Cámaras ilimitadas:** añádelas, edítalas o bórralas desde el botón **+** sin reiniciar Docker. Se guardan en el volumen persistente `/datos/camaras.json` (fuera de Git) y se sincronizan automáticamente con `go2rtc`.
+- **Cámaras locales (RTSP, ej. H8c):** directo por la red local, solo vídeo (`#media=video`) para no bloquear el audio bidireccional.
+- **Cámaras de batería (nube EZVIZ, ej. CB8c):** encendidas hasta que las apagas con su botón; encendidas gastan batería.
 - **Girar:** pulsa una cámara para ponerla en grande y mantén pulsada una flecha, o pulsa un punto de la imagen para centrarlo.
 - **Sirena:** con la cámara en grande, mantén pulsado su botón 2 s. Un toque la para; si no, se corta sola a los 60 s. Va por la nube de EZVIZ, también en las H8c.
 - **Hablar:** con la cámara en grande, mantén pulsado el micrófono, habla y suelta: suena al soltar (50 s como mucho). El navegador solo da el micrófono en `localhost` o por https (`tailscale serve 8080`).
 - **Ajustes** (el icono de los mandos): foco, seguir lo que se mueve, visión nocturna, detección y su horario, posiciones guardadas, mensajes de voz y fotos de los avisos. Las posiciones son las mismas que en la app de EZVIZ.
 - **Horario de detección:** lo lleva este servidor (las cámaras rechazan cambiar el suyo), así que tiene que estar encendido.
 
-En `go2rtc.yaml`, las H8c van solo con vídeo (`#media=video`): con el sonido abierto no dejan hablar por ellas.
-
-Las IP y números de serie de las cámaras van en `.env`: reserva las IP en el router para que no cambien.
-Los nombres se cambian en `back/camaras/config.py`.
+Reserva en el router las IP locales de tus cámaras RTSP para que no cambien.
 
 No abras el puerto 8080 en el router. Desde fuera de casa, entra por Tailscale.
 

@@ -1,13 +1,9 @@
-# Los nombres de streams deben coincidir con CAMARAS en back/camaras/config.py.
-streams:
-  # Solo vídeo: con el sonido abierto, estas cámaras no dejan hablar por ellas.
-  puerta: rtsp://admin:${PUERTA_CODE}@${PUERTA_IP}:554/ch1/main#media=video
-  camara2: rtsp://admin:${CAMARA2_CODE}@${CAMARA2_IP}:554/ch1/main#media=video
-  # Manda H.265, que muchos navegadores no reproducen (Brave sin GPU, Mac antiguos).
-  terreno: ffmpeg:http://back:8000/interno/terreno.ts#video=h264#width=1920
+# Los streams los registra el backend dinámicamente desde /datos/camaras.json.
+streams: {}
 
 api:
-  allow_paths: ["/", "/api/ws"]
+  # Caddy solo expone /api/ws y /video-rtc.js; /api/streams es solo para el backend interno.
+  allow_paths: ["/", "/api/ws", "/api/streams"]
 rtsp:
   listen: "127.0.0.1:8554" # solo para su propio ffmpeg
 webrtc:
