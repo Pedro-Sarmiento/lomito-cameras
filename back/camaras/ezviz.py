@@ -138,6 +138,25 @@ def ajustes(serie):
     }
 
 
+_ultimos = {}  # serie: (cuándo se preguntó, último aviso)
+
+
+def ultimo_aviso(serie):
+    """La última detección, con su foto. Preguntarlo no despierta a la cámara.
+    Se guarda 12 s, también si falla: haya las pantallas que haya, EZVIZ recibe una pregunta."""
+    cuando, aviso = _ultimos.get(serie, (None, {"hora": None, "foto": None}))
+    if cuando is not None and time.monotonic() - cuando < 12:
+        return aviso
+    _ultimos[serie] = time.monotonic(), aviso
+    # Sin foto solo vienen los de "cámara desconectada".
+    for a in _pedir(lambda c: c.get_alarminfo(serie, limit=5)["alarms"]):
+        if a["picUrl"]:
+            aviso = {"hora": a["alarmStartTime"], "foto": _foto(a["picUrl"], serie)}
+            break
+    _ultimos[serie] = time.monotonic(), aviso
+    return aviso
+
+
 def _vision(c, serie, modo):
     ahora = _estado(c, serie)["STATUS"]["optionals"]["NightVision_Model"]
     c.set_night_vision_settings(serie, modo, int(ahora["luminance"]), int(ahora["duration"]))

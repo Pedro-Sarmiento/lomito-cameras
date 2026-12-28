@@ -31,14 +31,21 @@ customElements.define('video-camara', class extends VideoRTC {
     this.video.addEventListener('waiting', () => { this.margen = Math.min(1, this.margen + 0.2) })
     // Nadie la vigila: si la imagen no avanza en 40 s, vuelve a conectar.
     let antes
-    setInterval(() => {
+    const vigia = setInterval(() => {
+      if (!this.isConnected) {
+        // La de batería se quita y se pone todo el día, y VideoRTC se queda apuntado en
+        // `document`: sin esto, cada vez se quedarían ocupados los 2 MB de su búfer.
+        this.ondata = () => {}
+        this.onmessage = {}
+        return clearInterval(vigia)
+      }
       if (this.video.currentTime === antes) this.ws?.close()
       antes = this.video.currentTime
     }, 40_000)
   }
 })
 
-function Video({ id, margen }) {
+function Video({ id, margen, alVerse, callado }) {
   const ref = useRef()
   const [vivo, setVivo] = useState(false)
 
@@ -46,7 +53,10 @@ function Video({ id, margen }) {
 
   useEffect(() => {
     const { video } = ref.current
-    const estado = (e) => setVivo(e.type === 'playing')
+    const estado = (e) => {
+      setVivo(e.type === 'playing')
+      if (e.type === 'playing') alVerse?.()
+    }
     const eventos = ['playing', 'waiting', 'emptied']
     eventos.forEach((e) => video.addEventListener(e, estado))
     ref.current.src = `/api/ws?src=${id}`
@@ -56,7 +66,7 @@ function Video({ id, margen }) {
   return (
     <>
       <video-camara ref={ref} />
-      {!vivo && <span className="aviso" role="status">Conectando…</span>}
+      {!vivo && !callado && <span className="aviso" role="status">Conectando…</span>}
     </>
   )
 }
@@ -453,24 +463,117 @@ function Panel({ id, nombre, capturar, cerrar }) {
   )
 }
 
+// La de batería se enciende un rato cada 10 minutos, cuando detecta algo y al ponerla en
+// grande. Entre medias se queda la última imagen, con su hora.
+const CADA = 10 * 60_000
+const REPASO = 30_000
+const MOVIMIENTO = 60_000
+const EN_GRANDE = 5 * 60_000
+const ARRANQUE = 40_000 // tarda unos 10 s en despertar; si no da imagen, se deja para el siguiente
+
+function useTurnos({ id, activa, grande, capturar }) {
+  const [encendida, setEncendida] = useState(true)
+  const [foto, setFoto] = useState(null)
+  const [movimiento, setMovimiento] = useState(null)
+  const t = useRef({ fin: 0, proximo: 0, rato: 0, seVe: false }).current
+
+  function despertar(rato) {
+    if (!encendida) t.seVe = false
+    t.rato = Math.max(encendida ? t.rato : 0, rato)
+    t.fin = Math.max(encendida ? t.fin : 0, Date.now() + rato + (t.seVe ? 0 : ARRANQUE))
+    setEncendida(true)
+  }
+  // El rato cuenta desde que hay imagen, no desde que se le pide.
+  function alVerse() {
+    if (t.seVe) return
+    t.seVe = true
+    t.fin = Date.now() + t.rato
+  }
+  function dormir() {
+    const imagen = capturar()?.toDataURL('image/jpeg', 0.85)
+    if (imagen) setFoto({ imagen, hora: Date.now() })
+    t.proximo = Date.now() + CADA
+    setEncendida(false)
+  }
+
+  useEffect(() => {
+    if (!activa) return
+    const reloj = setInterval(() => {
+      if (document.hidden) return // nadie mira: ni se enciende ni se corta
+      if (encendida && Date.now() > t.fin) dormir()
+      if (!encendida && Date.now() > t.proximo) despertar(REPASO)
+    }, 1000)
+    return () => clearInterval(reloj)
+  }, [activa, encendida])
+
+  useEffect(() => {
+    if (!activa) return
+    Object.assign(t, { fin: 0, rato: 0, seVe: false })
+    despertar(REPASO)
+  }, [activa])
+
+  useEffect(() => {
+    if (!activa) return
+    if (grande) {
+      despertar(EN_GRANDE)
+      return
+    }
+    t.rato = Math.min(t.rato, REPASO)
+    if (t.seVe) t.fin = Math.min(t.fin, Date.now() + REPASO)
+  }, [grande])
+
+  // Lo detecta la propia cámara, dormida; aquí solo se pregunta a EZVIZ si hay algo nuevo.
+  const avisar = useRef()
+  avisar.current = (hora, clave) => {
+    setMovimiento(hora)
+    if (!encendida) setFoto({ imagen: `/api/foto/${clave}`, hora }) // la que hizo al detectarlo
+    despertar(MOVIMIENTO)
+  }
+  useEffect(() => {
+    if (!activa) return
+    let ultimo
+    const reloj = setInterval(async () => {
+      if (document.hidden) return
+      const r = await fetch(`/api/movimiento/${id}`).catch(() => null)
+      if (!r?.ok) return
+      const { hora, foto: clave } = await r.json()
+      if (ultimo !== undefined && hora > ultimo) avisar.current(hora, clave)
+      ultimo = hora ?? 0
+    }, 15_000)
+    return () => clearInterval(reloj)
+  }, [activa, id])
+
+  return { encendida, foto, movimiento, alVerse, despertar }
+}
+
+const reloj = new Intl.DateTimeFormat('es', { hour: '2-digit', minute: '2-digit' })
+
 function Camara({ id, nombre, bateria, mueve, lista, grande, elegir }) {
   const [ajustes, setAjustes] = useState(false)
   useEffect(() => { if (!grande) setAjustes(false) }, [grande])
   const seccion = useRef()
 
-  // La vista, en pequeño, para la foto de la posición guardada.
-  function capturar() {
-    const video = seccion.current.querySelector('video')
+  function capturar(ancho = 1280) {
+    const video = seccion.current?.querySelector('video')
     if (!video?.videoWidth) return null
     const lienzo = document.createElement('canvas')
-    lienzo.width = 640
-    lienzo.height = 360
-    lienzo.getContext('2d').drawImage(video, 0, 0, 640, 360)
-    return new Promise((listo) => lienzo.toBlob(listo, 'image/jpeg'))
+    lienzo.width = ancho
+    lienzo.height = (ancho * 9) / 16
+    lienzo.getContext('2d').drawImage(video, 0, 0, lienzo.width, lienzo.height)
+    return lienzo
   }
+  // La vista, en pequeño, para la foto de la posición guardada.
+  const miniatura = () => new Promise((listo) => {
+    const lienzo = capturar(640)
+    lienzo ? lienzo.toBlob(listo, 'image/jpeg') : listo(null)
+  })
 
   // La de batería se puede apagar, y así se queda aunque se recargue la página.
   const [apagada, setApagada] = useState(bateria && localStorage.getItem(`apagada-${id}`) === '1')
+
+  const turnos = useTurnos({ id, activa: bateria && lista && !apagada, grande, capturar })
+  const dormida = bateria && !turnos.encendida
+  const { foto, movimiento } = turnos
 
   // La cámara la corta sola a los 60 s.
   const [sonando, setSonando] = useState(false)
@@ -488,16 +591,24 @@ function Camara({ id, nombre, bateria, mueve, lista, grande, elegir }) {
 
   return (
     <>
-    <section ref={seccion} aria-label={nombre} className={grande ? 'grande' : undefined}>
+    <section
+      ref={seccion}
+      aria-label={nombre}
+      className={grande ? 'grande' : undefined}
+      onPointerDown={bateria && grande && !dormida && !apagada ? () => turnos.despertar(EN_GRANDE) : undefined}
+    >
       {!lista ? (
         <span className="aviso">Sin configurar</span>
       ) : apagada ? (
         <button aria-label={`Encender: ${nombre}`} onClick={() => apagar(false)}>Encender</button>
       ) : (
         <>
-          <Video id={id} margen={grande ? 0.35 : 1} />
+          {foto && <img className="ultima" src={foto.imagen} alt={`${nombre}, imagen de las ${reloj.format(foto.hora)}`} />}
+          {!dormida && <Video id={id} margen={grande ? 0.35 : 1} alVerse={bateria ? turnos.alVerse : undefined} callado={Boolean(foto)} />}
+          {dormida && !foto && <span className="aviso">Sin imagen</span>}
+          {dormida && grande && <button className="reanudar" onClick={() => turnos.despertar(EN_GRANDE)}>Ver en directo</button>}
           {!grande && <button aria-label={`Poner en grande: ${nombre}`} onClick={() => elegir(id)} />}
-          {grande && mueve && <Mando id={id} />}
+          {grande && mueve && !dormida && <Mando id={id} />}
           <div className="iconos">
             {grande && mueve && hayMicro && <Hablar id={id} />}
             {mueve && (grande || sonando) && <Sirena id={id} sonando={sonando} setSonando={setSonando} />}
@@ -519,9 +630,18 @@ function Camara({ id, nombre, bateria, mueve, lista, grande, elegir }) {
           </div>
         </>
       )}
-      <h2>{nombre}</h2>
+      <h2>
+        {nombre}
+        {bateria && lista && !apagada && (dormida ? foto : movimiento) && (
+          <small>
+            {dormida && `Imagen de las ${reloj.format(foto.hora)}`}
+            {dormida && movimiento && ' · '}
+            {movimiento && `Movimiento a las ${reloj.format(movimiento)}`}
+          </small>
+        )}
+      </h2>
     </section>
-    {grande && ajustes && <Panel id={id} nombre={nombre} capturar={capturar} cerrar={() => setAjustes(false)} />}
+    {grande && ajustes && <Panel id={id} nombre={nombre} capturar={miniatura} cerrar={() => setAjustes(false)} />}
     </>
   )
 }

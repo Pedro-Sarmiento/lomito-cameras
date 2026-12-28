@@ -20,7 +20,7 @@ Guarda la sesión, no la contraseña. Si algún día deja de verse, repite el co
 
 - **Cámaras ilimitadas:** añádelas, edítalas o bórralas desde el botón **+** sin reiniciar Docker. Se guardan en el volumen persistente `/datos/camaras.json` (fuera de Git) y se sincronizan automáticamente con `go2rtc`.
 - **Cámaras locales (RTSP, ej. H8c):** directo por la red local, solo vídeo (`#media=video`) para no bloquear el audio bidireccional.
-- **Cámaras de batería (nube EZVIZ, ej. CB8c):** encendidas hasta que las apagas con su botón; encendidas gastan batería.
+- **Cámaras de batería (nube EZVIZ, ej. CB8c):** se encienden 30 s cada 10 minutos, 1 minuto cuando detectan algo y 5 minutos al ponerlas en grande. El resto del tiempo se ve la última imagen, con su hora. El aviso necesita la detección de movimiento activada en los ajustes. Con su botón se apagan del todo.
 - **Girar:** pulsa una cámara para ponerla en grande y mantén pulsada una flecha, o pulsa un punto de la imagen para centrarlo.
 - **Sirena:** con la cámara en grande, mantén pulsado su botón 2 s. Un toque la para; si no, se corta sola a los 60 s. Va por la nube de EZVIZ, también en las H8c.
 - **Hablar:** con la cámara en grande, mantén pulsado el micrófono, habla y suelta: suena al soltar (50 s como mucho). El navegador solo da el micrófono en `localhost` o por https (`tailscale serve 8080`).

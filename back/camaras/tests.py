@@ -158,6 +158,20 @@ class Acceso(TestCase):
         self.entrar()
         self.assertEqual(self.client.get("/api/foto/x").status_code, 404)
 
+    @patch("camaras.ezviz._ptz")
+    def test_movimiento(self, camara, *_):
+        self.assertEqual(self.client.get("/api/movimiento/terreno").status_code, 401)
+        self.entrar()
+        self.assertEqual(self.client.get("/api/movimiento/otra").status_code, 404)
+        camara.get_alarminfo.return_value = {"alarms": [
+            {"alarmStartTime": 9, "picUrl": ""},  # desconexión: no es movimiento
+            {"alarmStartTime": 7, "picUrl": "https://x"},
+        ]}
+        with patch.dict("camaras.ezviz._ultimos", clear=True):
+            for _ in range(3):
+                self.assertEqual(self.client.get("/api/movimiento/terreno").json()["hora"], 7)
+        camara.get_alarminfo.assert_called_once()  # varias pantallas, una sola pregunta
+
     @patch("camaras.horarios.ezviz.ajustar")
     def test_horario(self, ajustar, *_):
         self.entrar()

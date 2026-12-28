@@ -163,6 +163,11 @@ def ajustes(request, serie):
     return ezviz.ajustes(serie) | {"horario": horarios.leer().get(serie), "mensajes": voz.mensajes()}
 
 
+@api("GET")
+def movimiento(request, serie):
+    return ezviz.ultimo_aviso(serie)
+
+
 @api("POST")
 def ajustar(request, serie, que, valor):
     if que not in ezviz.AJUSTES or valor not in ezviz.AJUSTES[que][0]:
@@ -247,8 +252,15 @@ def stream_nube(request, id):
     def trozos():
         try:
             with ezviz.abrir_nube(camara["serie"], camara.get("code") or None) as video:
-                while trozo := video.read():
+                trozo = video.read()
+                # EZVIZ deja de mandar a los 5 min más o menos, sin cerrar: este hilo esperaría
+                # siempre, y solo hay 8. Así read() falla y se cierra. La librería no lo ofrece,
+                # es suyo por dentro: comprobarlo al subirla de versión.
+                if trozo:
+                    video._reader.settimeout(15)
+                while trozo:
                     yield trozo
+                    trozo = video.read()
         except Exception:
             log.exception("La cámara %s no dio vídeo", id)
 
