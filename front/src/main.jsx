@@ -30,7 +30,7 @@ customElements.define('video-camara', class extends VideoRTC {
     // Si con ese retraso se para (mala WiFi), se le da más.
     this.video.addEventListener('waiting', () => { this.margen = Math.min(1, this.margen + 0.2) })
     // Nadie la vigila: si la imagen no avanza en 40 s, vuelve a conectar.
-    let antes
+    let antes = 0 // tampoco si no ha llegado a empezar
     const vigia = setInterval(() => {
       if (!this.isConnected) {
         // La de batería se quita y se pone todo el día, y VideoRTC se queda apuntado en
@@ -469,7 +469,8 @@ const CADA = 10 * 60_000
 const REPASO = 30_000
 const MOVIMIENTO = 60_000
 const EN_GRANDE = 5 * 60_000
-const ARRANQUE = 40_000 // tarda unos 10 s en despertar; si no da imagen, se deja para el siguiente
+const ARRANQUE = 40_000 // tarda unos 10 s en despertar
+const REINTENTO = 60_000 // si no ha dado imagen: a veces falla la nube de EZVIZ
 
 function useTurnos({ id, activa, grande, capturar }) {
   const [encendida, setEncendida] = useState(true)
@@ -492,7 +493,7 @@ function useTurnos({ id, activa, grande, capturar }) {
   function dormir() {
     const imagen = capturar()?.toDataURL('image/jpeg', 0.85)
     if (imagen) setFoto({ imagen, hora: Date.now() })
-    t.proximo = Date.now() + CADA
+    t.proximo = Date.now() + (t.seVe ? CADA : REINTENTO)
     setEncendida(false)
   }
 
