@@ -38,6 +38,19 @@ Los pushes normales a `main` no despliegan. Para desplegar una versión definiti
     git tag v1.0.0
     git push origin v1.0.0
 
+## Pantalla fija (macOS)
+
+En el Mac que se queda puesto con las cámaras, una vez:
+
+    bash pantalla/instalar.sh
+
+Pide la contraseña del Mac. Enchufado no se duerme, entra solo en tu usuario al encenderse y abre las cámaras a pantalla completa. La primera vez hay que entrar en la página. Para salir, Cmd+Q; vuelve en el siguiente arranque.
+
+- El inicio automático guarda la contraseña del Mac en `/etc/kcpassword`, apenas disimulada: quien tenga el Mac entra en tu usuario.
+- Sustituye los encendidos y apagados programados del Mac por un encendido diario a las 7:00, por si un apagón largo agota la batería.
+
+Para deshacerlo: `launchctl unload ~/Library/LaunchAgents/lomito.pantalla.plist`, borra ese archivo, desactiva el inicio automático en Preferencias > Usuarios, y `sudo pmset restoredefaults`.
+
 ## Tests
 
     docker compose exec back python manage.py test

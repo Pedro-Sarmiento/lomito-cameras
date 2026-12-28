@@ -655,6 +655,13 @@ function pantallaCompleta() {
   else document.documentElement.requestFullscreen()
 }
 
+// El nombre del script cambia con cada versión: si la portada ya no lo pide, hay otra.
+async function actualizarPagina() {
+  const r = await fetch('/', { cache: 'no-store' })
+  if (!r.ok || (await r.text()).includes(new URL(import.meta.url).pathname)) return
+  if (!document.querySelector('dialog, aside')) location.reload() // no a mitad de un ajuste
+}
+
 function columnas(n) {
   if (n <= 1) return 1
   if (n <= 4) return 2
@@ -678,22 +685,26 @@ function App() {
     setError(false)
   }
 
+  // La pantalla fija nadie la recarga: se entera sola de cámaras y versiones nuevas.
   useEffect(() => {
     let t
     async function cargar() {
+      let espera = 30_000
       try {
         await recargar()
+        await actualizarPagina()
       } catch {
         setError(true)
-        t = setTimeout(cargar, 5000)
+        espera = 5000
       }
+      t = setTimeout(cargar, espera)
     }
     cargar()
     return () => clearTimeout(t)
   }, [])
 
-  if (error) return <p role="alert">Sin conexión</p>
-  if (camaras === null) return <p role="status">Cargando…</p>
+  // Con las cámaras ya puestas, un corte no las quita: cada vídeo reconecta solo.
+  if (camaras === null) return error ? <p role="alert">Sin conexión</p> : <p role="status">Cargando…</p>
 
   const cols = columnas(camaras.length)
   const clase = grande ? 'mosaico foco' : `mosaico cols-${cols}`
@@ -708,7 +719,8 @@ function App() {
       ) : (
         <div className={clase} style={{ '--cols': cols }}>
           {camaras.map((c) => (
-            <Camara key={c.id} {...c} grande={c.id === grande} elegir={setGrande} />
+            // Si le cambian la conexión, se monta de nuevo para reconectar.
+            <Camara key={[c.id, c.tipo, c.ip, c.serie].join()} {...c} grande={c.id === grande} elegir={setGrande} />
           ))}
         </div>
       )}
